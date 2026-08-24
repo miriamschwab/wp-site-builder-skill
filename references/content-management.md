@@ -139,6 +139,25 @@ add_action( 'init', function() {
 - For all pages using a template: use `'param' => 'page_template', 'value' => 'page-about.php'` — BUT this only works if the template is explicitly selected in the Template dropdown, not if it's applied automatically by filename. If you're applying templates by filename (e.g. `page-about.php` auto-applies to the About page), use page ID instead.
 - For a custom post type: use `'param' => 'post_type', 'value' => 'ms_media'`
 
+**Confirmed in production:** a page template registered with a `Template Name:` docblock comment (e.g. `/** Template Name: Infrastructure */` in `page-infrastructure.php`) always requires the template to be explicitly chosen in Page Attributes → Template — WordPress never auto-applies a `Template Name:`-declared template by filename matching, that auto-apply behavior is a separate mechanism (`page-{slug}.php` / `page-{id}.php` with no `Template Name:` header at all). So `page_template` location rules work reliably for any page using the `Template Name:` convention, with no extra registration ceremony (no `init, 20` priority needed either, since there's no page-ID lookup to wait for) — a project had docs claiming this "never triggers" for years, based on an assumption that was never actually tested; it was fine all along for `Template Name:`-based templates specifically.
+
+---
+
+## ACF Free Tier vs PRO — verify field-type availability before assuming
+
+**Repeater, Flexible Content, Gallery, Clone, and Options Page are ACF PRO-only.** Despite a persistent claim (repeated in blog posts, forum answers, and occasionally by an LLM's training data) that these became free in ACF 6.1 (June 2023), that never happened — confirmed directly against `wordpress.org/plugins/advanced-custom-fields` (the plugin's own listing page states this explicitly under a "PRO" heading with an upgrade CTA). If a site only has the free "Advanced Custom Fields" plugin (not "Advanced Custom Fields PRO"), none of those five field types are available, regardless of version number.
+
+**The failure mode is silent, not an error.** Registering a `flexible_content` or `repeater` field via `acf_add_local_field_group()` on a free-tier install does not throw a PHP error or warning — the field group registers, and the field's own label/instructions render normally in wp-admin. But the type-specific control (the actual add-row/layout UI) renders nothing, and `have_rows()` on the frontend always returns `false`. If content built on one of these field types silently stops appearing in production, this is the first thing to check — confirm the site is actually running ACF PRO (`get_plugins()` or checking the plugin's own name in wp-admin), don't assume.
+
+**Confirmed free, safe to use without checking:** `text`, `textarea`, `wysiwyg`, `select`, `true_false`, `url`, `date_picker`, `number`, `email`, `image` (as a single field, not `gallery`), `true_false`, `radio`, `checkbox`. Only structural/repeating field types are gated.
+
+**If a free-tier site genuinely needs repeatable or reorderable admin content** (and buying ACF PRO isn't the right call — cost, or the client explicitly wants to understand/own the mechanism), hand-roll it:
+- A custom meta box (`add_meta_box()`, scoped to the right screen/template with a `get_page_template_slug()` check) instead of `flexible_content`/`repeater`.
+- Store data as a real PHP array via plain `update_post_meta( $id, $key, $array )` — do not try to replicate ACF's flat per-field-key storage convention by hand, it's unnecessary complexity for a hand-rolled field.
+- For drag-and-drop reordering, native HTML5 drag-and-drop (`draggable="true"` + `dragstart`/`dragover`/`drop` events, vanilla JS) needs zero dependencies and is a small, well-known pattern — no need for jQuery UI Sortable even though WP core bundles it. The reordering logic itself doesn't need to track order explicitly: dragging physically moves the DOM node, and HTML forms serialize `name="field[i][subfield]"` inputs in DOM order, so `$_POST` arrives already reordered.
+- **The one sharp edge:** every field within one repeater row must share the exact same index in its `name` attribute (e.g. `items[3][title]` and `items[3][description]`, not `items[3][title]` and `items[4][description]`). When an "Add Row" button clones a template row and rewrites a placeholder index, compute that index **once per row**, not once per field — incrementing a counter inside a `.forEach` over the row's `[name]` elements assigns a different index to every field in the same row, and PHP silently splits what should be one row into multiple broken partial rows on save. No error either way; only caught by checking that sibling fields in a newly-added row share the same index, not just spot-checking one field.
+- **What a worked example comprises**, if you're budgeting the effort: a page template, plus a set of prefixed helpers in `functions.php` — meta box registration, a per-row render callback, a save handler that walks the posted array, and the drag-and-drop JS. It is a few hundred lines, not a weekend.
+
 ---
 
 ## Custom Post Types

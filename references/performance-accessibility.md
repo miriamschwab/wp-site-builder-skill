@@ -178,6 +178,8 @@ Small, low-risk CSS additions worth including by default on every build:
 - `scrollbar-gutter: stable` on `html` — prevents layout shift when a page's content height crosses the scrollbar-appearance threshold.
 - Prefer `dvh`/`svh` over `vh` for any full-viewport-height layout (`min-height: 100vh`) — fixes the mobile Safari address-bar jump. Always pair with a plain `vh` fallback declared first (unsupported browsers ignore the invalid `dvh` line and keep the `vh` one).
 - `text-wrap: balance` on headings, `text-wrap: pretty` on paragraphs — pure progressive enhancement, safe to apply globally, unsupported browsers just ignore it.
+- `overflow-wrap: break-word` on any container that holds user-entered prose — post content, CPT text fields, ACF textareas. A single unbreakable token (a long URL, a code identifier) is wider than a phone viewport and cannot wrap without it. Pair it with `min-width: 0` on **flex children that hold text**: flex items default to `min-width: auto`, which refuses to shrink below the widest unbreakable word, so the text pushes its container open no matter what `max-width` says.
+- If `body` has `overflow-x: hidden` (common, and often added to hide exactly this kind of bug), overflowing content is **clipped, not scrollable**. "The page doesn't scroll sideways" is then not evidence the layout is fine — it's evidence the symptom is hidden. Verify by measuring element widths against their container at mobile widths, not by looking for a scrollbar.
 
 ### PageSpeed Targets
 
