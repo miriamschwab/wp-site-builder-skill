@@ -114,6 +114,9 @@ add_action( 'wp_enqueue_scripts', function() {
     wp_dequeue_style( 'wp-block-library' );
     wp_dequeue_style( 'wp-block-library-theme' );
     wp_dequeue_style( 'global-styles' );
+    // NOTE: dropping global-styles disables every .has-*-color / .has-*-font-size
+    // preset class the block editor writes. Style authored content by element
+    // instead — see performance-accessibility.md, "Dequeuing global-styles".
 }, 100 );
 ```
 
@@ -461,8 +464,6 @@ document.querySelector('.card-desc').getBoundingClientRect().height
 <footer class="card-meta">...</footer>
 ```
 
-This also bypasses CDN caching problems: the spacer lives in a PHP template file, which is always served dynamically. A CSS-only fix in a static asset file may not reach visitors until the CDN cache expires.
-
 **Never remove `flex: 1` from a `-webkit-box` clamped element** to try to fix spacing. It will collapse the element height and any spacing attempts will silently fail.
 
 ---
@@ -548,3 +549,67 @@ The keys that matter most for sidebar clarity: `all_items`, `add_new_item`, and 
 
 ---
 
+## Template part args: default first, then validate the same value
+
+When a template part gains an optional arg (a heading level, a variant), resolve it in two steps — `$tag = $args['heading'] ?? 'h3'; if ( ! in_array( $tag, [ 'h2', 'h3' ], true ) ) { $tag = 'h3'; }` — never `in_array( $args['heading'] ?? 'h3', … ) ? $args['heading'] : 'h3'`. The one-liner validates the default but returns the raw arg, so any caller that passes nothing gets `null` and the markup prints a broken tag (`< class="…">`) as visible text. And before rewriting a shared template part at all, grep every `get_template_part( 'template-parts/<name>'` caller and check each page that renders it — a caller outside the task's scope is exactly the one nobody looks at. (Learned in production: a card rewrite for two pages silently broke a third.)
+
+## Linking to a post by slug drops the link silently when the post is renamed
+
+`get_page_by_path( $slug, OBJECT, 'post' )` returning `null` → no link is the right failure mode (better than a dead URL), but it means renaming a post removes every link built that way with nothing looking broken — WordPress's old-slug redirect only helps URLs, not lookups. If a template links to specific posts, either resolve by post ID (stable across renames, still drops on unpublish) or treat the slugs as a checklist item whenever a linked post is edited.
+
+## A `WP_Query` a template part already looped reports `have_posts() === false`
+
+Reusing one query for two things on a page — a grid, then a second section built from the same posts — looks like this:
+
+```php
+get_template_part( 'template-parts/plugin-grid', null, [ 'query' => $plugin_query ] );
+
+if ( ! empty( $plugin_query->posts ) ) {                 // correct
+    get_template_part( 'template-parts/plugin-writing', null, [
+        'plugin_ids' => wp_list_pluck( $plugin_query->posts, 'ID' ),
+    ] );
+}
+```
+
+Writing `if ( $plugin_query->have_posts() )` for that second guard suppresses the whole section, with no error and nothing in the log. `have_posts()` rewinds and returns `false` once the loop has reached the end, and the template part above has already exhausted it. `wp_reset_postdata()` doesn't help — it restores the global `$post`, not the query's internal pointer. Read `->posts` (or `->post_count`) for any use after a loop; call `rewind_posts()` only if you actually need to loop it a second time.
+
+## Deriving a relationship from links instead of storing it in a field
+
+When a page needs "the posts about X", a link is often a better source of truth than a relationship field: `new WP_Query( [ 's' => $path_of_x, 'sentence' => true ] )`, where `$path` is `wp_parse_url( get_permalink( $x ), PHP_URL_PATH )` with the trailing slash trimmed. It costs nothing to maintain — a new post joins the list the moment it's published with a link in it — and it has no false positives, because linking is deliberate in a way that mentioning a name isn't. Match the permalink path, never the post title.
+
+Two things to get right. Cache the whole set in one transient rather than one per item, and flush it on `save_post`/`deleted_post` for both post types involved, or the page goes stale for as long as the TTL. And accept the trade honestly: a post that discusses the thing without linking to it won't appear. (The alternative considered was an ACF Relationship field — free-tier, so available — and it lost on maintenance burden, not capability.)
+
+## A blank `.fade-in` element in a headless screenshot is usually the capture, not the CSS
+
+Scroll-triggered reveals (`opacity: 0` until an IntersectionObserver adds a class) photograph as empty space whenever the capture script's scroll pass doesn't actually move the page. The usual cause is a cookie-consent dialog locking `overflow` while it's open, which is invisible in the resulting image below the fold. Strip the consent dialog and clear the overflow lock before the scroll pass, and confirm with a DOM read (`getComputedStyle(el).opacity`, `el.className`) rather than trusting the picture. (Learned the hard way — chased a non-existent mobile bug for two captures.)
+
+## Schema for custom post types: add pieces to Yoast's graph, not a second JSON-LD block
+
+When Yoast SEO is active and a custom post type describes something specific (software, a podcast episode, a talk), add schema **as Yoast graph pieces** rather than printing your own `<script type="application/ld+json">`. A second block duplicates the WebPage and Person and leaves two graphs whose `@id`s don't reference each other. Inside Yoast's graph, `author` can simply be `$context->site_represents_reference`, the Person node Yoast already builds.
+
+- **Register pieces with `wpseo_schema_graph_pieces`.** Extend `Yoast\WP\SEO\Generators\Schema\Abstract_Schema_Piece` (`is_needed()` + `generate()`; `generate()` may return one node or a list). Declare the classes inside `if ( class_exists( 'Yoast\WP\SEO\Generators\Schema\Abstract_Schema_Piece' ) )` so the theme still loads without Yoast.
+- **Point the page at it with `wpseo_schema_webpage`** (`mainEntity`, optionally `about`). Decide what gets generated in one shared function that both the piece and the WebPage filter call, so `mainEntity` can never reference a node that wasn't emitted.
+- **Detect the page from Yoast's indexable** (`$context->indexable->object_sub_type`), not `is_singular()`, so the graph is right wherever Yoast builds it.
+- **Use `$context->main_schema_id` as the base for your `@id`s** (`…#software`, `…#episode`), `$context->description` for the description (fall back to an excerpt or an ACF field), and `$context->main_image_url` / `#primaryimage` for images, which Yoast emits from the featured image.
+- **Read the schema.org type, not the property name you expect.** `codeRepository` belongs to `SoftwareSourceCode`, not `SoftwareApplication`: give the repo its own node linked back with `targetProduct`, and put the repo URL in the app's `sameAs`.
+- **Only publish values the site actually holds.** No invented ratings, download counts or versions. Google's Rich Results Test will then report `aggregateRating` as a missing *optional* field; that is fine.
+- **Dates for Google need a time and a timezone.** A bare `Y-m-d` in `VideoObject.uploadDate` is flagged as an invalid datetime. If the source field holds only a date, emit midnight in `wp_timezone()` (`DateTime::createFromFormat( '!Ymd', $raw, wp_timezone() )->format( 'c' )`) and keep the plain date wherever a human reads it.
+- **Read ACF date pickers from raw meta** for machine formats: `get_field()` returns the field's display `return_format`, so `get_post_meta( $id, 'field', true )` (stored `Ymd`) is the reliable source.
+
+**Validate the output mechanically:** exactly one `ld+json` block, one `@graph`, no duplicate top-level `@id`s, and every `{"@id": …}` reference defined somewhere in the graph (collect nested `@id`s too — Yoast defines some image nodes inline). Then run Google's Rich Results Test on one page of each type.
+
+## Building Into an Existing Site
+
+Most of this reference assumes you're delivering a theme zip. When the build goes into a site that already exists (an Elementor or WordPress MCP connection, the REST API, or someone else's dashboard), the risks change: duplicates, broken blocks, and publishing something early. Follow these steps every time, including on retries.
+
+**Inspect before writing.** Read the existing pages, media, menus and the front page assignment (Settings > Reading) first. Check page, media and settings access separately: being able to read pages doesn't mean you can edit them or upload media.
+
+**Reuse before creating.** Match against the IDs in the project state first, then against existing content with the same slug or title. Update that page, media item or menu item instead of creating a second one. Save every new ID and permalink to the project state as soon as it exists, so a retry after a failure finds it.
+
+**Write valid, editable content.** Use real blocks (or the builder's own widgets), with attachment IDs and URLs from this site's Media Library rather than external URLs. Never paste a whole HTML document into one Custom HTML block. After writing, reopen the page in the visual editor and confirm that headings, images and buttons can each be selected and edited on their own. If the editor offers to "attempt block recovery", that block is invalid: rebuild it, don't leave it.
+
+**Change only what was approved.** On an established site, touch only the sections the person approved. Keep a revision or backup before changing an existing homepage, and leave unrelated pages, URLs and edits alone.
+
+**Keep the site's visibility until an explicit launch decision.** Build as a draft, or on staging, or behind the site's existing private state. Publishing, switching the front page or making a private site public each needs the person's yes at that moment, not an earlier approval of the design.
+
+**Verify as a visitor.** Compare the result against the approved prototype on desktop and phone, signed out (or in a private preview without the admin bar). Follow the primary action to its destination. For forms, distinguish "the success message appeared" from "the message arrived in the inbox": only a delivered test message counts.

@@ -19,6 +19,7 @@ Do not skip the prototype phase. It produces better themes because design decisi
 
 Read the reference files when you reach each phase:
 - `references/phase1-prototype.md` — Detailed standards for the static prototype
+- `references/design-guidance.md` — What to decide before the CSS: the brief, planning the homepage, references, images and type
 - `references/phase2-wordpress.md` — Complete WordPress theme architecture
 - `references/content-management.md` — **Content management patterns — read this before writing any template**
 - `references/performance-accessibility.md` — Performance, accessibility, and agent-readiness standards
@@ -28,10 +29,23 @@ Read the reference files when you reach each phase:
 ## Phase 1: Static Prototype
 
 **Before writing any code**, gather:
+- Who the site is for, what a visitor is trying to work out, and the one action you want them to take next
 - Site structure (pages, sections, content types)
 - Aesthetic direction (color palette, typography preferences, vibe/mood)
-- A photo or headshot if it's a personal/portfolio site
-- Any reference sites the person likes
+- A photo or headshot if it's a personal/portfolio site, and any other real photography or material the site will use
+- Any reference sites the person likes, and what specifically they like about each
+
+What the visitor is trying to work out shapes the whole page: the headline, the section order and the main action. One section, the key section, is where they work it out, so it gets the most space and the most concrete content (talk topics with lengths, a plugin's real settings, workshop dates with seats left). See `references/design-guidance.md`.
+
+**Decide the design by comparison.** For a new site, don't iterate on one direction from a verbal description. Render the options side by side in one labelled HTML file and let the person pick:
+
+1. **Direction** — 2-3 visually distinct homepage openings (palette, type, layout). Skip this round if the direction is already settled.
+2. **Hero** — 3-5 layouts of the chosen direction with the same image, words and fonts, varying only placement, framing and grouping.
+3. **Header** — 3-4 header structures over the chosen hero, using the real destinations and primary action.
+
+Change one thing per round and hold everything else fixed, so each choice is easy. Record each answer in the project state (below) before building the next round. Keep the rounds short: their job is to settle the opening quickly, then build the full prototype from it.
+
+For scope or requirements that are ambiguous, ask one question at a time rather than a long upfront questionnaire — prioritize whichever answer would change the site structure or template architecture, not cosmetic details.
 
 Build the prototype as a set of HTML files with a shared CSS file and a single JS file. See `references/phase1-prototype.md` for full standards.
 
@@ -43,6 +57,7 @@ Build the prototype as a set of HTML files with a shared CSS file and a single J
 - Dark mode toggle if the design calls for it — wire it to `localStorage` and `data-theme` attribute on `<html>`.
 - CSS custom properties (`--variable-name`) for all colors, fonts, and spacing values. No magic numbers scattered through the stylesheet.
 - Mobile-first or at minimum fully responsive. Check at 375px, 640px, 960px, and 1280px.
+- Every section shows real material the visitor can use, not just a title, a sentence and a button. See "Every Section Shows Something" in `references/phase1-prototype.md`.
 
 ---
 
@@ -60,9 +75,29 @@ After the prototype is approved, convert it to a WordPress theme. See `reference
 - All assets enqueued via `wp_enqueue_style()` and `wp_enqueue_script()`, never hardcoded in templates.
 - The theme must include `wp_head()` and `wp_body_open()` and `wp_footer()` in the correct locations.
 - Featured images used as the native mechanism for page/post photography wherever possible.
+- When building into a site that already exists (through an MCP connection, REST or the editor), follow "Building Into an Existing Site" in `references/phase2-wordpress.md`: inspect first, reuse IDs, check blocks reopen cleanly in the editor, and keep the site's visibility until an explicit launch decision.
 - Add the agent-readiness fundamentals (feed discovery, theme-color/color-scheme meta, prefers-reduced-motion) — see "Agent Readiness" in `references/performance-accessibility.md`. Do this by default on every build, not just when a client asks.
 - Add the full favicon/app-icon set and web app manifest (including the `favicon.ico`-at-docroot nginx gotcha) — see "Favicons, App Icons, and Web App Manifest" in `references/performance-accessibility.md`. Do this by default on every build.
 - Self-host fonts by default rather than loading from Google Fonts' CDN; use `scrollbar-gutter: stable`, `dvh`/`svh` for full-viewport layouts, `text-wrap: balance`/`pretty`, and `font-size: 16px`+ on mobile form inputs — see "Performance" and "Accessibility" in `references/performance-accessibility.md`.
+- Build post pagination as a labelled `<nav>` with screen-reader text for the page numbers and prev/next arrows, keep self-referencing canonicals on paginated pages, and 404 the phantom `/page/N/` URLs WordPress answers on singular content — see "Pagination: SEO and accessibility" in `references/performance-accessibility.md`.
+
+---
+
+## Project State
+
+Keep one record of every decision the build depends on, so a new session or a retry picks up where things stopped instead of redoing choices or creating duplicates. For a real project it lives in the handoff doc (the five pillar docs); for a quick build, a `project-state.json` in the project folder is enough.
+
+Record:
+- The brief: audience, what the visitor is trying to work out, primary action, language
+- Each design choice and what it was chosen from (direction, hero, header), with the file it came from
+- Palette and type as exact values and font files
+- Homepage sections in order, each with its one-line content note
+- Asset paths and, once in WordPress, page, media, menu and term IDs with their permalinks
+- Approvals: what was approved and which version of the prototype it was
+- The target site and its visibility (local, staging, private, live)
+- The last thing verified and how
+
+Read it before acting at the start of any session, and on any retry reuse the IDs it holds before creating anything new.
 
 ---
 
@@ -79,9 +114,10 @@ Also deliver any WordPress XML import files (WXR format) as separate files for i
 | File | When to read |
 |------|-------------|
 | `references/phase1-prototype.md` | Before writing prototype HTML/CSS |
+| `references/design-guidance.md` | At the start of Phase 1, before the first comparison round, and again when planning the homepage sections |
 | `references/phase2-wordpress.md` | Before converting to WordPress theme |
 | `references/content-management.md` | Before writing any template — read this first |
-| `references/performance-accessibility.md` | Before finalizing either phase — also covers favicons/app icons/web app manifest, agent-readiness (feed discovery, theme-color, reduced-motion, and when to reach for the standard plugins vs. hand-rolling), self-hosted fonts, and layout details (scrollbar-gutter, dvh/svh, text-wrap) |
+| `references/performance-accessibility.md` | Before finalizing either phase — also covers favicons/app icons/web app manifest, agent-readiness (feed discovery, theme-color, reduced-motion, and when to reach for the standard plugins vs. hand-rolling), self-hosted fonts, layout details (scrollbar-gutter, dvh/svh, text-wrap), and pagination (SEO + accessible markup) |
 
 ---
 

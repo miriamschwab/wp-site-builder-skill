@@ -12,6 +12,8 @@ A [Claude Code skill](https://docs.anthropic.com/en/docs/claude-code/skills) —
 SKILL.md                              Overview, non-negotiables, and pointers to each reference
 references/
   phase1-prototype.md                 Static HTML/CSS/JS prototype standards
+  design-guidance.md                  What to decide before the CSS: the brief, homepage
+                                       planning, references, images, type
   phase2-wordpress.md                 WordPress theme conversion: file structure, functions.php,
                                        templates, forms, menus, sanitization, versioning
   content-management.md               Content management architecture — read before writing templates
@@ -23,11 +25,24 @@ references/
 ## What it covers
 
 ### Phase 1: Static Prototype
+- A brief that starts from the visitor: who they are, what they're trying to work out, and the one action you want next
+- Design decided by comparison: short rounds (direction, hero, header) rendered side by side, changing one thing at a time
+- Every section shows real material, with one key section given the most room
+- A project state record so retries and new sessions reuse earlier choices and IDs
 - HTML/CSS/vanilla JS standards (no frameworks)
+- Self-hosted fonts from the start
 - CSS custom properties, dark mode, responsive design
 - Semantic HTML, skip links, heading hierarchy
 - Image optimization and LCP handling
 - Completeness checklist before WordPress conversion
+- CSS traps that fail silently (`aspect-ratio` on inline elements, `width: 100%` flex children without `flex-wrap`)
+
+### Design Guidance
+- A brief built on who arrives, what they're trying to work out, and the one next action
+- Planning the homepage as a list of real content before any layout
+- Getting something specific out of each reference site
+- Choosing and checking images, including phone crops and text contrast
+- Choosing fonts by setting the site's own words in them
 
 ### Phase 2: WordPress Theme
 - Complete theme file structure
@@ -36,6 +51,8 @@ references/
 - Template page patterns with `the_post()` setup
 - Native `wp_mail()` contact forms, mobile navigation, lightboxes, menus
 - Sanitization cheatsheet, version management, dead code patterns to avoid
+- Building into an existing site (MCP, REST or editor): inspect first, reuse IDs, keep blocks editable, keep the site private until an explicit launch decision
+- Template-part and `WP_Query` gotchas, and adding custom post types to Yoast's schema graph instead of a second JSON-LD block
 
 ### Content Management Architecture
 - **The golden rule**: never hardcode content in template files
@@ -51,11 +68,12 @@ references/
 - Google Fonts async loading (non-render-blocking `media="print"` pattern)
 - Dark mode flash prevention
 - CSS/JS delivery (defer, dequeue unused block library)
-- CDN caching gotchas on managed WordPress hosting
 - Speculation Rules + instant.page for perceived speed
 - Self-hosted fonts by default (Google Fonts CDN as fallback), `scrollbar-gutter`, `dvh`/`svh`, `text-wrap`
 - Favicon/app-icon set and web app manifest, including the `favicon.ico`-at-docroot nginx gotcha
 - PageSpeed score targets and CSS line clamping gotchas in flex containers
+- Large non-autoloaded options, theme-bundled images that skip media-library conversion, and checking `cf-cache-status` before trusting a "live" value
+- Pagination: SEO (canonicals, phantom `/page/N/` URLs) and accessible markup
 
 ### Accessibility (WCAG 2.1 AA)
 - Color contrast requirements with separate accent-text variables
@@ -80,7 +98,7 @@ cp SKILL.md .claude/skills/wp-site-builder/
 cp -r references .claude/skills/wp-site-builder/
 ```
 
-`SKILL.md` reads from `references/` on demand (`references/phase1-prototype.md`, `references/phase2-wordpress.md`, `references/content-management.md`, `references/performance-accessibility.md`), so keep the folder structure intact.
+`SKILL.md` reads from `references/` on demand (`references/phase1-prototype.md`, `references/design-guidance.md`, `references/phase2-wordpress.md`, `references/content-management.md`, `references/performance-accessibility.md`), so keep the folder structure intact.
 
 ### Option 2: Reference from your CLAUDE.md
 

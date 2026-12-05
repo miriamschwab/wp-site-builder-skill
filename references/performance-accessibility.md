@@ -104,6 +104,33 @@ add_action( 'wp_enqueue_scripts', function() {
 }, 100 );
 ```
 
+**Dequeuing `global-styles` silently disables every block-editor preset — plan for it.** `global-styles` is
+what defines the `--wp--preset--*` custom properties and the `.has-*-color` / `.has-*-font-size` utility
+classes. Drop it and those classes still get written into `post_content` by the editor, but resolve to
+nothing. The content looks right in the editor and renders unstyled on the front end.
+
+This is not a reason to keep the stylesheet — it is a reason to **style the element, not the class**, for
+anything the client will author with the editor's colour, size or highlight controls:
+
+```php
+/* Highlight button writes <mark ... style="background-color:rgba(0,0,0,0)" class="has-x-color">.
+   !important is required: it beats the transparent background the editor inlines.
+   color:inherit is required: the colour class is undefined once global-styles is gone. */
+.post-body mark { background: rgba(255,63,0,0.18) !important; color: inherit; padding: 1px 3px; }
+```
+
+Two traps worth knowing before you debug this:
+
+- **The editor writes a literal transparent inline `background-color`** on `<mark>`. An inline style beats any
+  stylesheet rule, so `!important` here is structural, not sloppy.
+- **It presents as "the editor is broken."** The client picks a colour, saves, and sees nothing. Check whether
+  `global-styles` is dequeued *before* investigating the editor. The fix is an element-level rule scoped to the
+  new container — never re-enqueue `global-styles` to rescue one sentence, which undoes the performance win
+  site-wide.
+
+Scope every such rule to the containers that actually render authored content (`.post-body`, a hero bio, and
+so on). A rule added for post bodies will not reach a `<mark>` anywhere else on the site.
+
 ### JavaScript Delivery
 
 JavaScript blocks rendering if loaded synchronously in the `<head>`. Use `defer`:
@@ -293,7 +320,7 @@ button.setAttribute( 'aria-pressed', isActive ? 'true' : 'false' );
 
 ### Accessibility Scanning
 
-After launch, run an accessibility scan. Elementor Ally is a good option for WordPress sites. When reviewing scan results:
+After launch, run an accessibility scan. When reviewing scan results:
 
 - **Look for genuine issues** (contrast failures, missing labels, missing landmarks) and fix them in the theme files
 - **Distinguish false positives** — browser extensions inject DOM elements into pages, and some scanners flag extension-injected content as site accessibility issues. If an `<iframe>` with a `chrome-extension://` URL is flagged as missing a title, it is not a theme problem
@@ -314,30 +341,6 @@ Active/selected state buttons are particularly easy to miss — the active state
 
 ---
 
-## CDN Caching on Managed WordPress Hosting
-
-> **Update (May 2026):** Elementor Hosting has fixed this issue. Their CDN now correctly respects `?ver=` query strings for cache busting. Standard `wp_enqueue_style()` and `wp_enqueue_script()` work as expected. The workarounds below are no longer needed for Elementor Hosting but remain useful reference for other managed hosts with similar CDN misconfigurations.
-
-Some managed WordPress hosts have been known to configure Cloudflare to cache static assets by file path, **ignoring the `?ver=` query string** that WordPress uses for cache busting. This breaks the standard WordPress update mechanism for both theme and plugin CSS/JS files.
-
-**Symptoms:** Theme or plugin updates appear to install correctly but changes never take effect for visitors. The server has the new file; the CDN serves the old one.
-
-**Detection:** Fetch the raw CSS/JS URL directly (e.g. `https://example.com/wp-content/themes/mytheme/assets/css/main.css`) and check the file size or content against what's on the server. A mismatch confirms CDN caching is the issue.
-
-**Workarounds when you can't access Cloudflare:**
-
-1. **CSS fixes → Customizer Additional CSS.** WordPress core outputs this inline via `wp_head`. CDNs never cache dynamically generated HTML pages. Go to Appearance → Customize → Additional CSS. This is also the semantically correct location for site-specific CSS overrides.
-
-2. **JS behaviour fixes → `wp_footer` action in `functions.php`.** Output a `<script>` tag inline in the page HTML. CDN-safe for the same reason. Add a comment noting this is a CDN workaround so it can be moved back to the static JS file once hosting is fixed.
-
-3. **Plugin JS/CSS → inline via `readfile()`.** In the plugin's `admin_enqueue_scripts` hook, instead of calling `wp_enqueue_script()`, use `add_action('admin_footer', ...)` to output `<script>` containing `readfile( PLUGIN_DIR . 'assets/script.js' )`. Admin pages are never CDN-cached.
-
-4. **File the bug.** Push the hosting provider to fix their Cloudflare configuration. The correct fix is either (a) respect query strings in cache keys for `/wp-content/*` paths, or (b) exclude `/wp-content/plugins/*` and `/wp-content/themes/*` from CDN caching entirely, or (c) auto-purge on plugin/theme update via `upgrader_process_complete` hook.
-
-**Never put CSS overrides in `functions.php` as `add_action('wp_head', ...)` style blocks as a general practice** — this was historically justified as a temporary CDN workaround on hosts like Elementor Hosting (now fixed). On hosts where the CDN correctly respects `?ver=`, use standard `wp_enqueue_style()` instead.
-
----
-
 ## Page Speed: Speculation Rules + instant.page
 
 For sites where you can predict likely next pages, combining Speculation Rules and instant.page gives near-instant navigation without View Transitions complexity.
@@ -346,7 +349,7 @@ For sites where you can predict likely next pages, combining Speculation Rules a
 
 **instant.page**: Cross-browser hover-triggered prefetch. Fetches pages on 65ms hover, before the user clicks. Covers non-Chrome browsers on desktop.
 
-Both can be output inline via PHP or as enqueued static files. Inline output was previously required to bypass CDN caching on some managed hosts (e.g. Elementor Hosting, now fixed), but remains a valid approach for small scripts:
+Both can be output inline via PHP or as enqueued static files. Inline output works well for small scripts like these:
 
 ```php
 // In functions.php — wp_head for Speculation Rules
@@ -575,3 +578,210 @@ Not everything in the broader agent-readiness spec belongs in a default build ch
 - **DNS-AID (DNS for AI Discovery)** — SVCB/HTTPS records under `_agents.<domain>`, requiring DNSSEC. This is a registrar-level DNS zone change, not a theme/plugin fix, and DNSSEC carries real domain-outage risk if the DS record handoff between zone and registrar isn't done correctly. It's also the lowest (`optional`) tier in the spec and a brand-new, unratified IETF draft. Only worth it if the client already runs DNSSEC competently and has a genuine public MCP/A2A endpoint to advertise (advertising `_mcp`/`_a2a` records for services that don't actually exist for external agents to call is worse than not publishing anything).
 - **Content-Security-Policy**, for a typical WordPress + page-builder + third-party-script site — genuinely complex to get right (full script/style inventory, `Report-Only` rollout before enforcing) relative to a personal/small business site's actual risk profile. Scope it as its own dedicated session if a client wants it, don't bolt it on inside a general build.
 - **Subresource Integrity (SRI)** on third-party analytics/marketing scripts (Google Tag Manager, email-marketing embed scripts, etc.) — these vendors typically rotate their loader script content without publishing stable hashes, so SRI there breaks the integration the next time the vendor updates, rather than adding real protection.
+
+## Never read a large non-autoloaded option on an ordinary page view
+
+If you render any figure that comes out of a plugin's stored history or log, check the size and autoload flag
+of the option first:
+
+```sql
+SELECT option_name, autoload, LENGTH(option_value) FROM wp_options WHERE option_name = 'the_option';
+```
+
+On one production site, a performance-scanning plugin's history option is **~285KB with `autoload: off`**. A footer
+strip showing four Lighthouse scores on every page would have added a 285KB row fetch plus an unserialize to
+every request on the site — to display a performance score. Extract the handful of values you actually need
+into a small transient and touch the big option only on a cache miss.
+
+Prove it rather than assuming, with `SAVEQUERIES`:
+
+```php
+if ( isset( $_GET['q'] ) && ! defined( 'SAVEQUERIES' ) ) { define( 'SAVEQUERIES', true ); }
+add_action( 'wp_footer', function () {
+    global $wpdb;
+    $hits = 0;
+    foreach ( (array) $wpdb->queries as $q ) {
+        if ( stripos( $q[0], 'the_option' ) !== false ) { $hits++; }
+    }
+    error_log( sprintf( 'queries=%d option_hits=%d peak=%sMB',
+        $wpdb->num_queries, $hits, round( memory_get_peak_usage( true ) / 1048576, 1 ) ) );
+}, 9999 );
+```
+
+Measured result there: cold request 169 queries / 16MB peak / 1 hit; warm requests 166 queries / 14MB peak /
+0 hits. The 2MB difference is that one option unserializing into PHP.
+
+## The WordPress Abilities registry is context-dependent — pin the context before you publish a count
+
+`count( wp_get_abilities() )` returns **different numbers in the same install** depending on the request,
+because plugins may register conditionally:
+
+| Context | What registers |
+|---|---|
+| Front end | baseline only |
+| wp-admin | plus anything gated to admin — Yoast registers its abilities from a `user-interface` loadable, so they never appear on a front-end request |
+| REST / WP-CLI | plus anything gated to REST — `McpAdapter::instance()` hooks its `init` to `rest_api_init` outside WP-CLI, so the MCP adapter's abilities exist only during a REST request |
+
+Tools → Abilities Explorer (the `ai` plugin) runs a bare unfiltered `wp_get_abilities()` on a plain admin page,
+so that is the number a site owner sees and the number a public count should match.
+
+**The trap that actually bites:** the block editor calls `rest_preload_api_request()`, which runs
+`rest_do_request()` **in-process during the admin page load**. That fires `rest_api_init`, so an
+`admin_footer` hook on a post-edit screen sees the REST-only abilities too and counts higher than the same hook
+on a list-table screen. A cached count then flips depending on which admin screen was opened last. Guard it:
+
+```php
+if ( wp_doing_ajax() || did_action( 'rest_api_init' ) ) {
+    return; // not a plain admin page load; do not record
+}
+```
+
+Verify by driving the recorder in both request shapes and asserting the write is skipped in the editor shape —
+`did_action( 'rest_api_init' )` reads 0 on a plain page and 1 after a preload.
+
+## Check `cf-cache-status` before reporting a "live" value off a Cloudflare-fronted site
+
+A page can be served from the edge with a long `s-maxage` even when most of the site returns `DYNAMIC`. Reading
+a stale copy and reporting it as the current value is an easy and embarrassing mistake:
+
+```bash
+curl -sS -D- -o /dev/null "$URL" | grep -iE '^(cf-cache-status|age|cache-control)'
+curl -sS "$URL?cb=$RANDOM" | grep -o 'the-value-you-want'
+```
+
+`cf-cache-status: HIT` with a non-zero `age` means you are reading the past. This also caps how live a
+"live" statistic really is for visitors — a stat strip behind `s-maxage=604800` can serve week-old numbers, which
+is worth raising with the site owner rather than silently accepting.
+
+
+## Theme-bundled images bypass the media-library conversion pipeline
+
+WebP/AVIF conversion — whether from a plugin, the host, or a CDN image service — hooks the **media library**.
+Images committed inside the theme (`wp-content/themes/<theme>/assets/images/`) are never uploaded as
+attachments, so nothing converts them and nothing generates their `srcset` sizes. They sit at whatever format
+and dimensions they were committed at, indefinitely.
+
+This produces a specific and easily-missed failure: a site whose uploaded images are all modern-format, and
+which therefore *passes* a "serve images in modern formats" audit on a spot check, while still shipping a JPEG
+or PNG on every page from the theme. On one production site a 144x144 JPEG avatar sat unconverted for months on
+60 of 81 URLs while every media-library image was being converted automatically.
+
+**When auditing image formats, enumerate by source, not by sampling pages:**
+
+```bash
+# every image reference on a page, by extension
+curl -sS "$URL" | grep -oiE 'https://[^"'"'"' ]+\.(avif|webp|jpg|jpeg|png)' \
+  | sed -E 's/.*\.//' | tr 'A-Z' 'a-z' | sort | uniq -c | sort -rn
+
+# does the CDN negotiate a modern format, or is the extension the whole story?
+curl -sI -H 'Accept: image/avif,image/webp,*/*' "$IMG_URL" | grep -iE 'content-type|vary'
+```
+
+`vary: accept-encoding` alone (no `accept`) means there is **no** format negotiation — the URL's extension is
+what every client gets. Convert theme assets by hand, and treat any `assets/images/` directory as outside
+whatever conversion the site otherwise relies on.
+
+**Related sizing note.** A bundled avatar rendered at `144x144` should usually ship at 288x288 for Retina. The
+per-page byte objection is normally wrong for theme assets: they are one browser-cached file shared across
+every page that renders them, so 2x costs the extra bytes **once per visitor**, not once per page. That
+calculus is different from a media-library image inside post content, which is fetched per page.
+
+## `width`/`height` attributes can be silently wrong under `object-fit`
+
+A container with a fixed `aspect-ratio` plus `img { width:100%; height:100%; object-fit:cover }` overrides both
+HTML dimension attributes *and* supplies its own aspect ratio for layout reservation. Wrong `width`/`height`
+values therefore produce **no visible distortion and no layout shift** — they simply go unnoticed, sometimes
+for years, and mislead the next person who reads the template.
+
+Two consequences worth carrying: don't use "it looks fine" as evidence the attributes are right, and when a
+bundled asset's dimensions change, grep every call site rather than only the ones you can see rendering. Watch
+especially for `else` fallback branches — they render only when some CMS value is absent, so they are never
+exercised in normal operation. To test one, force the branch on a local clone (`if ( false )`), screenshot it,
+then redeploy to revert; inspection alone will not catch a bad fallback.
+
+## Pagination: SEO and accessibility
+
+Paginated archives (the posts page, category/tag archives, CPT archives) are how crawlers reach anything past the first page of posts, and the page-number links are one of the most-used controls on a content site. `paginate_links()` output dropped into a `<div>` gets the SEO basics right and most of the accessibility wrong. Build it properly by default.
+
+### SEO: what to leave alone, and what WordPress gets wrong
+
+Google's current guidance is to give every paginated page **its own self-referencing canonical**, and not to point page 2+ at page 1. Yoast and core already do this for real archives, so don't "fix" it. Also leave these alone: don't `noindex` paginated pages, don't `Disallow` `/page/` in robots.txt, and don't replace the links with infinite scroll or a JS-only "load more". Crawlers follow `<a href>`; they don't scroll or click buttons. `rel="prev"`/`rel="next"` is ignored by Google since 2019, but it's harmless, so there's no need to add it or remove it. Pagination links must be in the server-rendered HTML. Check with `curl`, not a browser.
+
+Two things WordPress gets wrong out of the box, both worth fixing in the theme:
+
+- **Phantom page URLs on singular content.** `/page/2/`, `/page/99/` on a static front page, and `/any-page/page/2/`, all return **200 with a copy of the page**. Nothing links to them, and the canonical usually points home, so the harm is small. But they are soft duplicates and should not exist. Refuse them on `template_redirect` at priority 0, not `pre_handle_404`. When `pre_handle_404` runs, a static front page isn't flagged `is_singular()` yet. WordPress also moves the front page's `paged` into the `page` query var, so check both, and let a post split with `<!--nextpage-->` keep its real pages:
+
+  ```php
+  function theme_404_paged_singular() {
+      if ( ! is_singular() ) return;
+      $paged = (int) get_query_var( 'paged' );
+      $page  = (int) get_query_var( 'page' );
+      $post  = get_queried_object();
+      $pages = $post instanceof WP_Post ? substr_count( $post->post_content, '<!--nextpage-->' ) + 1 : 1;
+      if ( $paged < 2 && $page <= $pages ) return;
+      global $wp_query;
+      $wp_query->set_404();
+      status_header( 404 );
+      nocache_headers();
+  }
+  add_action( 'template_redirect', 'theme_404_paged_singular', 0 );
+  ```
+
+  In practice, `redirect_canonical` (priority 10) then 301s most of these URLs to the real page, because the slug matches exactly. The homepage and named pages redirect to themselves, and anything with no slug match stays a 404. Both outcomes are correct. The point is that nothing answers 200.
+- **Loose 404 guessing.** By default, `redirect_guess_404_permalink()` redirects a 404 to any post whose slug *starts with* the requested one. `/media/page/2/` on a CPT whose slug is `media` was redirected to an unrelated item named `page-builders-…`. Add `add_filter( 'strict_redirect_guess_404_permalink', '__return_true' );` (WP 5.5+) so only exact slug matches redirect.
+
+Optional: Yoast adds "Page 2 of 3" to the title but reuses page 1's meta description. A `wpseo_metadesc` filter that appends the page number when `is_paged()` makes each description distinct.
+
+### The list being paginated
+
+Correct pagination around a list of `<div>`s still leaves the archive hard to use. Mark each item in the loop up as a post, in every template that prints one (`index.php`, `archive.php`, `search.php`, and any "related posts" block in `single.php`):
+
+```php
+<article class="post-item">
+  <time datetime="<?php echo esc_attr( get_the_date( 'c' ) ); ?>"><?php echo esc_html( get_the_date() ); ?></time>
+  <h2><a href="<?php the_permalink(); ?>"><?php the_title(); ?></a></h2>
+  <?php the_excerpt(); ?>
+</article>
+```
+
+- **The title is a heading at the next level down.** Under the archive's `<h1>` that's `<h2>`. In a related-posts block that already has its own `<h2>`, it's `<h3>`. A title styled to look like a heading but built from a `<div>` leaves the page with no headings below the `<h1>`, so screen-reader users can't jump from post to post.
+- **The date is a `<time>` with an ISO 8601 `datetime`** (`get_the_date( 'c' )`), whatever format is displayed. `<time>` is inline, so give its class `display:block` if a `<div>` used to sit there (grid children are blockified anyway).
+- **Check the type styles before swapping.** A theme with a global `margin:0` reset and a class that sets its own font size and weight renders the same. Without a reset, the browser's default heading margins show up. A global `h2{text-wrap:balance}` rule will now apply to titles, which changes how long ones wrap.
+- **Grep every template that prints the item class**, not just the archive. On one production site the same markup lived in three templates.
+
+### Accessibility: the markup
+
+Wrap the links in a labelled `<nav>` landmark around a list. Hide the arrow glyphs from screen readers and give them real text. Prefix each number with visually hidden "Page ":
+
+```php
+function theme_the_pagination() {
+    $links = paginate_links( [
+        'type'               => 'array',
+        'prev_text'          => '<span aria-hidden="true">←</span><span class="screen-reader-text">' . esc_html__( 'Previous page', 'textdomain' ) . '</span>',
+        'next_text'          => '<span aria-hidden="true">→</span><span class="screen-reader-text">' . esc_html__( 'Next page', 'textdomain' ) . '</span>',
+        'before_page_number' => '<span class="screen-reader-text">' . esc_html__( 'Page', 'textdomain' ) . ' </span>',
+    ] );
+    if ( ! $links ) return;
+    echo '<nav class="pagination" aria-label="' . esc_attr__( 'Posts pagination', 'textdomain' ) . '"><ul>';
+    foreach ( $links as $link ) echo '<li>' . $link . '</li>';
+    echo '</ul></nav>';
+}
+```
+
+Screen readers then announce: navigation "Posts pagination", list of 5 items, "Previous page", "Page 1", "Page 2" (current), "Page 3", "Next page". Without these changes they hear an unlabelled group of "2", "3" and "right arrow" (or nothing at all for the arrows). Core's `aria-current="page"` on the current number is already correct. Notes:
+
+- Don't put "navigation" in the `aria-label`: `aria-label="Posts pagination navigation"` is read as "…navigation navigation".
+- The theme needs a `.screen-reader-text` rule. Core and many plugins emit that class too, so define it even if the theme uses another name. Use the modern form, which keeps focusable content visible when it's focused:
+  `.screen-reader-text:where(:not(:focus-within,:active)){position:absolute!important;clip-path:inset(50%)!important;overflow:hidden!important;width:1px!important;height:1px!important;margin:-1px!important;padding:0!important;border:0!important;white-space:nowrap!important}`
+- **Scope the box styling to `.page-numbers`, not `.pagination a, .pagination span`.** Once the links contain inner `<span>`s, a bare `span` selector gives the hidden arrow span and the screen-reader span their own 36px bordered boxes.
+- Put `display:flex; flex-wrap:wrap; list-style:none` on the `ul`. Inside a `<nav>`, Safari keeps the list semantics.
+- **Check the contrast of the current-page box.** It's usually white text on the brand accent at about 12px, which is small text, so it needs 4.5:1. A bright accent like #FF3F00 gives about 3.5:1 on white. Use the darker "accent text" token in light mode. In dark mode, where that token becomes a light tint, switch the text to the dark background colour rather than white.
+- Keep each target at least 24×24px (WCAG 2.2 target size). 36px boxes are comfortable.
+
+### Verify
+
+- `curl` page 1, page 2 and the last page of each archive. Each should return 200, have a self-referencing canonical, no `noindex`, a unique title, and a `<nav class="pagination" aria-label>` in the raw HTML.
+- Page N+1 returns 404.
+- `/page/2/` on the homepage, and on one page and one post, does not return 200.
+- `?paged=2` 301s to `/page/2/`.
+- Read the accessible names in real headless Chrome (CDP `Accessibility.getPartialAXTree` on each `.page-numbers`) rather than trusting the markup. Read computed colours for `.current` in both themes. Wait out any `transition` before reading `getComputedStyle`, or you'll get the pre-toggle colour.
