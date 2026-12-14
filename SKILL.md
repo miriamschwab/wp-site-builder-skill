@@ -144,5 +144,21 @@ This skill is only valuable if it stays current. Information discovered in the c
 
 The goal is that a future session building a different WordPress site should benefit from everything learned in every previous session.
 
+## Keeping a public copy in sync
+
+If you keep a private copy of this skill and publish a public one (as this repo is), update the public copy in the same session as every change to the private one, so it keeps getting better as lessons are learned.
+
+1. **Write the public version without private details.** When bringing the change over to the public copy, leave out:
+   - client, site or project names that aren't already public
+   - internal details of your employer or clients (plans, people, internal tools or docs)
+   - emails, API keys, tokens, URLs of private or staging sites
+   - local file paths and machine-specific setup
+
+   Bring over the lesson itself, in general terms, not the story of the project it came from.
+2. **Check the diff, then get approval before pushing.** Read the full diff once more for anything private that slipped through, then show it to the skill's owner and push only after they say yes.
+3. **Commit and push** with a message that says what was learned (e.g. "Anchor token regexes with \A and \z").
+
+If the public copy can't be updated in that session, say so at the end of the session so it isn't forgotten.
+
 ---
 
