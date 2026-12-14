@@ -77,7 +77,8 @@ After the prototype is approved, convert it to a WordPress theme. See `reference
 - Featured images used as the native mechanism for page/post photography wherever possible.
 - When building into a site that already exists (through an MCP connection, REST or the editor), follow "Building Into an Existing Site" in `references/phase2-wordpress.md`: inspect first, reuse IDs, check blocks reopen cleanly in the editor, and keep the site's visibility until an explicit launch decision.
 - Add the agent-readiness fundamentals (feed discovery, theme-color/color-scheme meta, prefers-reduced-motion) — see "Agent Readiness" in `references/performance-accessibility.md`. Do this by default on every build, not just when a client asks.
-- Add the full favicon/app-icon set and web app manifest (including the `favicon.ico`-at-docroot nginx gotcha) — see "Favicons, App Icons, and Web App Manifest" in `references/performance-accessibility.md`. Do this by default on every build.
+- Add the full favicon/app-icon set and web app manifest (ico linked first for older Safari, a real PNG apple-touch-icon, core's `wp_site_icon()` removed, and the `favicon.ico`-at-docroot nginx gotcha) — see "Favicons, App Icons, and Web App Manifest" in `references/performance-accessibility.md`. Do this by default on every build.
+- Keep CLS at 0: render conditional UI server-side instead of revealing it with JS, load third-party widgets on first interaction with a fallback link and reserved space, and leave speculative loading to WordPress core (tune it with `wp_speculation_rules_configuration`) — see "Layout Shift After Load", "Third-Party Widgets and Buttons" and "Page Speed: Speculative Loading" in `references/performance-accessibility.md`.
 - Self-host fonts by default rather than loading from Google Fonts' CDN; use `scrollbar-gutter: stable`, `dvh`/`svh` for full-viewport layouts, `text-wrap: balance`/`pretty`, and `font-size: 16px`+ on mobile form inputs — see "Performance" and "Accessibility" in `references/performance-accessibility.md`.
 - Build post pagination as a labelled `<nav>` with screen-reader text for the page numbers and prev/next arrows, keep self-referencing canonicals on paginated pages, and 404 the phantom `/page/N/` URLs WordPress answers on singular content — see "Pagination: SEO and accessibility" in `references/performance-accessibility.md`.
 
@@ -117,7 +118,7 @@ Also deliver any WordPress XML import files (WXR format) as separate files for i
 | `references/design-guidance.md` | At the start of Phase 1, before the first comparison round, and again when planning the homepage sections |
 | `references/phase2-wordpress.md` | Before converting to WordPress theme |
 | `references/content-management.md` | Before writing any template — read this first |
-| `references/performance-accessibility.md` | Before finalizing either phase — also covers favicons/app icons/web app manifest, agent-readiness (feed discovery, theme-color, reduced-motion, and when to reach for the standard plugins vs. hand-rolling), self-hosted fonts, layout details (scrollbar-gutter, dvh/svh, text-wrap), and pagination (SEO + accessible markup) |
+| `references/performance-accessibility.md` | Before finalizing either phase — also covers favicons/app icons/web app manifest, agent-readiness (feed discovery, theme-color, reduced-motion, and when to reach for the standard plugins vs. hand-rolling), self-hosted fonts, layout details (scrollbar-gutter, dvh/svh, text-wrap, rem type), layout shift after load, third-party widgets loaded on first interaction, core speculative loading, and pagination (SEO + accessible markup) |
 
 ---
 
@@ -155,6 +156,8 @@ If you keep a private copy of this skill and publish a public one (as this repo 
    - local file paths and machine-specific setup
 
    Bring over the lesson itself, in general terms, not the story of the project it came from.
+
+   Skip a lesson that only matters for one product's quirk (a bug in one specific tool, for example). Making it generic doesn't make it useful.
 2. **Check the diff, then get approval before pushing.** Read the full diff once more for anything private that slipped through, then show it to the skill's owner and push only after they say yes.
 3. **Commit and push** with a message that says what was learned (e.g. "Anchor token regexes with \A and \z").
 

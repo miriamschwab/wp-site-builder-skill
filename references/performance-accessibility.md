@@ -207,6 +207,17 @@ Small, low-risk CSS additions worth including by default on every build:
 - `text-wrap: balance` on headings, `text-wrap: pretty` on paragraphs — pure progressive enhancement, safe to apply globally, unsupported browsers just ignore it.
 - `overflow-wrap: break-word` on any container that holds user-entered prose — post content, CPT text fields, ACF textareas. A single unbreakable token (a long URL, a code identifier) is wider than a phone viewport and cannot wrap without it. Pair it with `min-width: 0` on **flex children that hold text**: flex items default to `min-width: auto`, which refuses to shrink below the widest unbreakable word, so the text pushes its container open no matter what `max-width` says.
 - If `body` has `overflow-x: hidden` (common, and often added to hide exactly this kind of bug), overflowing content is **clipped, not scrollable**. "The page doesn't scroll sideways" is then not evidence the layout is fine — it's evidence the symptom is hidden. Verify by measuring element widths against their container at mobile widths, not by looking for a scrollbar.
+- **Size text in `rem`, not `px`.** Besides respecting the browser's default font size, it makes the 2026 `<meta name="text-scale" content="scale">` tag usable: it tells mobile browsers to apply the OS large-text setting to the page through the root font size. Only add that tag when the theme's typography is rem/em-based. On a px-based theme it can make text respond *less* to large-text settings, not more. Test with the OS large-text setting on, at 390px wide, with a layout probe for overflow.
+
+### Layout Shift After Load
+
+CLS target is 0 (see PageSpeed Targets). Most shifts on a custom theme come from a few patterns:
+
+- **Don't put an element in a row whose contents JavaScript changes after load.** A button that JS reveals (`hidden` removed once a feature check or fetch completes) pushes or wraps every sibling in its row. Real case: a hero link row where an "ask me anything" button appeared about 0.3s after load moved the buttons after it and scored CLS 0.058. Decide conditional UI in PHP and render it server-side, visible or absent. If JS truly has to decide, give the slot a fixed size from the start, or put it on its own line where nothing follows it.
+- **Reserve space for anything a script fills in later:** `min-height` on the container (measure the rendered height; don't guess), and `width: fit-content` if the injected widget centers itself inside its parent. A `min-height` that's even a few pixels off produces its own shift, so check after adding it.
+- **Webfonts in plugin UI shift too.** A cookie-consent banner loading its own webfont (Noto Sans in one case) swapped fonts on the first visit and moved the banner's text: CLS 0.0166 on every page, only for new visitors. Preloading that font fixed the shift but cost two Lighthouse points of LCP. Forcing the banner onto `font-family: system-ui` (a small inline script that sets it inside the banner's shadow root once the element exists) removed the shift and the font request. Prefer that to preloading a font you don't otherwise use.
+- **Preload only above-the-fold font files**, but include every weight used above the fold: a missing preload for a 500 or 600 weight used in the hero shows up as a small shift when it swaps in.
+- **Find the culprit by measuring, not guessing.** Log `layout-shift` entries with a `PerformanceObserver` (`buffered: true`) and print each entry's `sources[].node`, plus `previousRect` / `currentRect`, in headless Chrome at mobile and desktop widths. Run it on a first visit (fresh profile, no consent cookie) as well as a repeat one. PageSpeed's lab CLS is from a single load and can miss a shift that the field data (CrUX) shows.
 
 ### PageSpeed Targets
 
@@ -341,39 +352,45 @@ Active/selected state buttons are particularly easy to miss — the active state
 
 ---
 
-## Page Speed: Speculation Rules + instant.page
+## Page Speed: Speculative Loading (WordPress core)
 
-For sites where you can predict likely next pages, combining Speculation Rules and instant.page gives near-instant navigation without View Transitions complexity.
+WordPress 6.8+ prints a speculation rules block on every front-end page by itself: `prefetch` with `conservative` eagerness, plus sensible exclusions (`/wp-admin/*`, `/wp-*.php`, `/wp-content/*`, query strings, `rel~=nofollow`, and the `.no-prefetch` / `.no-prerender` classes). It also turns itself off for logged-in visitors and for sites without pretty permalinks. **Don't print your own `<script type="speculationrules">`.** A theme-printed block sits alongside core's (two blocks on every page) and prerenders for logged-in users too, which core deliberately avoids.
 
-**Speculation Rules** (Chrome 109+): Tells Chrome to prerender specific pages in a hidden tab before the user clicks. Navigation to a prerendered page feels instant.
-
-**instant.page**: Cross-browser hover-triggered prefetch. Fetches pages on 65ms hover, before the user clicks. Covers non-Chrome browsers on desktop.
-
-Both can be output inline via PHP or as enqueued static files. Inline output works well for small scripts like these:
+To get faster navigation, change core's settings with its filter instead:
 
 ```php
-// In functions.php — wp_head for Speculation Rules
-add_action( 'wp_head', function() {
-    $urls = [ home_url('/'), get_permalink(get_option('page_for_posts')) ];
-    // add top-level pages...
-    ?>
-    <script type="speculationrules">
-    {
-        "prerender": [{ "urls": <?php echo wp_json_encode($urls); ?>, "eagerness": "moderate" }]
+add_filter( 'wp_speculation_rules_configuration', function( $config ) {
+    // null = core has switched speculative loading off (logged-in user,
+    // no pretty permalinks). Keep it off.
+    if ( ! is_array( $config ) ) {
+        return $config;
     }
-    </script>
-    <?php
-}, 5 );
-
-// wp_footer for instant.page
-add_action( 'wp_footer', function() {
-    // paste minified instant.page v5.x inline
-}, 10 );
+    $config['mode']      = 'prerender'; // prefetch | prerender
+    $config['eagerness'] = 'moderate';  // conservative | moderate | eager
+    return $config;
+} );
 ```
 
-`"eagerness": "moderate"` = prerender when link enters viewport. `"eager"` = prerender everything on page load (more aggressive). `"conservative"` = hover only.
+`moderate` prerenders on hover (about 200ms) or on pointer-down; `conservative` only on pointer-down; `eager` as soon as possible. Add the `no-prerender` class to links whose target page has side effects on load (logout, add-to-cart, counters).
 
-**Don't combine with View Transitions** if the theme has its own scroll-triggered fade-in animations — both try to animate the page transition simultaneously, causing double-fade jitter.
+**Skip instant.page and similar hover-prefetch scripts.** Chromium browsers already get prerendering from core's rules, Safari has link prefetch off by default (`document.createElement('link').relList.supports('prefetch')` returns `false`, so the script exits at its first check), and that leaves only Firefox. Not worth a script on every page. If a site already bundles one, check it actually works: an old hand-copied instant.page on one site never prefetched in any browser for over a year, because its same-site check compared the absolute `a.href` against a leading `/`.
+
+**To verify:** logged out, each page should have exactly one `<script type="speculationrules">` with your mode and eagerness; logged in, none. Re-run Chrome's back/forward cache test after any change here (see "bfcache Compatibility").
+
+**Don't combine with View Transitions** if the theme has its own scroll-triggered fade-in animations: both try to animate the page transition at once, causing double-fade jitter.
+
+---
+
+## Third-Party Widgets and Buttons
+
+Third-party buttons and widgets (a "follow" or "add to favorites" button, social embeds, chat launchers, booking widgets) are usually a script tag the vendor tells you to put in the `<head>`. Don't. Load them so they cost nothing until a visitor shows intent:
+
+- **Load on first interaction.** Inject the vendor script on the first `scroll`, `pointerdown`, `pointermove`, `keydown` or `touchstart` (`{ once: true, passive: true }`), and only on pages that have the widget's element. Lighthouse never interacts, so the lab score is unaffected; visitors who bounce never download it; anyone who scrolls gets it long before they reach the widget.
+- **Put a working fallback inside the element**: a plain link to the same destination (the vendor's deeplink URL, opened with `target="_blank" rel="noopener"`). It works with no JavaScript and before the script arrives, and most vendor scripts replace the element's contents when they render.
+- **Reserve its space** (`min-height`, `width: fit-content`; see "Layout Shift After Load"), and pass the theme's light/dark state to the widget if it supports one, read at load time from the same source the theme uses.
+- **Widgets that render in a shadow root can't be restyled.** If the vendor's look doesn't fit a spot (a row of the site's own link buttons, for example), use a site-styled link to the vendor's deeplink there instead, and keep the vendor's own button where recognition matters.
+- **Measure the post-interaction cost separately**, since Lighthouse won't see it: in headless Chrome, trigger a scroll, then record the requests and bytes the widget adds, long tasks (`PerformanceObserver` for `longtask`) at 4× CPU throttle, and layout shifts. Real case: Google's favorites button added about 42 KB after interaction, no long tasks, and CLS 0, with Lighthouse unchanged.
+- Test before shipping to live: Lighthouse on a post, the home page and an archive, mobile and desktop, before and after. Confirm the lab run makes zero requests to the vendor.
 
 ---
 
@@ -453,7 +470,7 @@ The back/forward cache (bfcache) enables instant browser history navigation. The
 - `localStorage` reads/writes — fine
 - `fetch()` triggered by user action (form submit, button click) — fine, not a persistent connection
 
-**To check what's blocking bfcache:** Chrome DevTools → Application → Cache → Back/forward cache → Test. Run while logged out to isolate theme JS from plugin/admin JS. Third-party scripts (GTM, Google Analytics) commonly block bfcache and are outside the theme's control.
+**To check what's blocking bfcache:** Chrome DevTools → Application → Background services → Back/forward cache → Test back/forward cache. Run it in regular Chrome, not an embedded browser such as the Claude browser pane, which has bfcache switched off and fails every site. Run it while logged out: for logged-in users WordPress sends `Cache-Control: no-store`, which blocks bfcache on every page (the Instant Back/Forward plugin, `nocache-bfcache`, removes it). If the test fails, it lists the blocking reasons. Check each third-party script on its own merits rather than assuming: the Google tag (gtag.js), for example, doesn't block bfcache, while a script that adds an `unload` listener does, and so would a plugin that sends `no-store`.
 
 **Use `pageshow` instead of `load` for bfcache-restored pages** if you need to re-run logic when a user navigates back:
 ```js
@@ -470,12 +487,30 @@ window.addEventListener('pageshow', function(e) {
 
 Add this complete set to every build by default — same tier as a skip link or a viewport meta tag. A partial set is a common, easy-to-miss gap since nothing visually breaks in normal browsing when a piece is missing.
 
-**The five parts:**
-1. `favicon.svg` — vector, linked first: `<link rel="icon" href=".../favicon.svg" type="image/svg+xml">`. Modern browsers prefer it; older ones fall through to the PNG links below.
-2. `favicon-32.png` / `favicon-192.png` — PNG fallbacks via `<link rel="icon" sizes="...">`.
-3. `apple-touch-icon.png` (180×180) — via `<link rel="apple-touch-icon">`.
-4. `favicon.ico` at the literal site root — see the nginx gotcha below. This is the one that silently 404s forever if skipped.
-5. Maskable icon(s) for the web app manifest — see below.
+**The parts, in this order in `header.php`:**
+
+```html
+<link rel="icon" href="<?php echo esc_url( get_template_directory_uri() ); ?>/assets/images/favicon.ico" sizes="32x32">
+<link rel="icon" href="<?php echo esc_url( get_template_directory_uri() ); ?>/assets/images/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="<?php echo esc_url( get_template_directory_uri() ); ?>/assets/images/apple-touch-icon.png">
+<link rel="manifest" href="<?php echo esc_url( get_template_directory_uri() ); ?>/site.webmanifest">
+```
+
+1. `favicon.ico` (16 + 32 in one file) linked **first**, with `sizes="32x32"`. Safari before version 26 doesn't support SVG favicons, and once an SVG icon is linked it doesn't fall back to other `rel="icon"` links. The ico first, with an explicit size, covers it; browsers that support SVG still pick the SVG.
+2. `favicon.svg`: vector, `type="image/svg+xml"`. It can carry a `prefers-color-scheme` media query inside for a dark-mode variant.
+3. `apple-touch-icon.png`: 180×180, opaque background, and a real **PNG**. Check the actual file type, not the extension.
+4. 192px and 512px icons go in the web app manifest only (see below). A separate `<link rel="icon" sizes="192x192">` adds nothing.
+5. A physical `favicon.ico` at the literal site root as well, for tools that request `/favicon.ico` without reading the page: see the nginx gotcha below. This is the one that silently 404s forever if skipped.
+
+**Don't print icons from the WordPress site icon (Customizer > Site Identity) in a custom theme:**
+- Core's `wp_site_icon()` prints its own icon links (plus `msapplication-TileImage`) at `wp_head` priority 99. If the theme also prints icons, every page carries two icon sets. Remove core's on the front end; wp-admin and the login screen keep using the site icon:
+  ```php
+  remove_action( 'wp_head', 'wp_site_icon', 99 );
+  ```
+- Don't build icon links from `get_site_icon_url()` either. The uploaded site icon is whatever the user uploaded, often a `.webp` these days, and Apple expects a PNG for the touch icon.
+- Do keep the uploaded site icon the same design as the theme's icon files, so the admin, the browser tab and the home-screen icon all match.
+
+**Verify:** view source on a few page types and count: exactly one ico, one svg, one apple-touch-icon and one manifest link, no `msapplication-TileImage`. Each file returns 200 with the right content type.
 
 ### Critical gotcha: `/favicon.ico` can bypass WordPress entirely
 
@@ -504,7 +539,7 @@ This checks the docroot for a literal file and returns 404 before falling throug
 
 ## Agent Readiness
 
-A checklist of low-cost, high-value additions that make a site legible to AI agents and crawlers — not just search engines. Add these to every build by default, the same way you'd default to a skip link or a viewport meta tag. Source: a full specification.website audit + isitagentready.com scan of a production WordPress site, which went from a 51 to an 86 agent-readiness score after these fixes.
+A checklist of low-cost, high-value additions that make a site legible to AI agents and crawlers — not just search engines. Add these to every build by default, the same way you'd default to a skip link or a viewport meta tag. Source: a full specification.website audit + isitagentready.com scan of [miriamschwab.me](https://miriamschwab.me/) in July 2026, which went from a 51 to an 86 agent-readiness score after these fixes.
 
 ### Always add, no exceptions
 
@@ -557,7 +592,7 @@ if ( window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) return;
 
 Two focused, publicly available plugins cover most of the rest of the agent-readiness surface — install and configure these instead of rebuilding equivalent functionality per project:
 
-- **Make My Site Agent-Ready** — `.md` URLs for every post/page, `/llms.txt` and `/llms-full.txt` site indexes, `/.well-known/security.txt`, `/.well-known/api-catalog` (RFC 9727), Agent Skills discovery (`/.well-known/agent-skills/`), `Link` response headers (RFC 8288) advertising all of the above, Content Signals (`Content-Signal:` directives in robots.txt declaring search/AI-input/AI-training preferences), and explicit AI-crawler allow rules in `robots.txt` (GPTBot, ClaudeBot, Anthropic-AI, GoogleOther, PerplexityBot, FacebookBot).
+- **[Make My Site Agent-Ready](https://github.com/miriamschwab/make-my-site-agent-ready)** — `.md` URLs for every post/page, `/llms.txt` and `/llms-full.txt` site indexes, `/.well-known/security.txt`, `/.well-known/api-catalog` (RFC 9727), Agent Skills discovery (`/.well-known/agent-skills/`), `Link` response headers (RFC 8288) advertising all of the above, Content Signals (`Content-Signal:` directives in robots.txt declaring search/AI-input/AI-training preferences), and explicit AI-crawler allow rules in `robots.txt` (GPTBot, ClaudeBot, Anthropic-AI, GoogleOther, PerplexityBot, FacebookBot).
 - **ms-security-headers** — X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, X-Permitted-Cross-Domain-Policies, optional HSTS.
 
 **A note on scope:** these plugins are deliberately narrow. Agent-readiness (llms.txt, `.md` mirrors, AI crawler exposure) and general site-hygiene/security are different concerns kept in different plugins on purpose — don't fold accessibility/performance/security checking into an agent-readiness tool, or vice versa. If a future project needs both, install both rather than building one do-everything plugin.
